@@ -14,6 +14,8 @@ import {
 
 type State = "loading" | "unsupported" | "install-first" | "off" | "on" | "working";
 
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 /**
  * Floating opt-in control for staff push notifications. Fixed to the bottom
  * corner so it never disturbs the existing layout. Entirely opt-in: it only
@@ -55,25 +57,37 @@ export default function NotificationButton({ staffId }: { staffId: Id<"staff"> }
   const enable = async () => {
     setState("working");
     setMsg(null);
-    const res = await subscribeToPush();
-    if (res.status === "ok") {
-      await subscribe({
-        staffId,
-        endpoint: res.endpoint,
-        p256dh: res.p256dh,
-        auth: res.auth,
-        userAgent: navigator.userAgent,
-      });
-      setState("on");
-      setMsg("Alerts enabled on this device");
-    } else if (res.status === "denied") {
+    try {
+      const res = await subscribeToPush();
+      if (res.status === "ok") {
+        try {
+          await subscribe({
+            staffId,
+            endpoint: res.endpoint,
+            p256dh: res.p256dh,
+            auth: res.auth,
+            userAgent: navigator.userAgent,
+          });
+        } catch (e) {
+          setState("off");
+          setMsg("Saved on device but the server rejected it: " + errText(e));
+          return;
+        }
+        setState("on");
+        setMsg("Alerts enabled on this device");
+      } else if (res.status === "denied") {
+        setState("off");
+        setMsg("Notifications are blocked. Enable them in your browser settings.");
+      } else if (res.status === "unsupported") {
+        setState("unsupported");
+      } else {
+        setState("off");
+        setMsg("Couldn't enable alerts: " + res.message);
+      }
+    } catch (e) {
+      // Last-resort guard so the button never gets stuck on "Working…".
       setState("off");
-      setMsg("Notifications are blocked. Enable them in your browser settings.");
-    } else if (res.status === "unsupported") {
-      setState("unsupported");
-    } else {
-      setState("off");
-      setMsg(res.message);
+      setMsg("Couldn't enable alerts: " + errText(e));
     }
   };
 

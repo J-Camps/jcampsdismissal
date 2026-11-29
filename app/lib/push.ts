@@ -63,6 +63,17 @@ export type SubscribeResult =
  * Must be called from a user gesture (a button click) — required on iOS and
  * recommended everywhere.
  */
+// Reject instead of hanging forever if a browser promise never settles
+// (seen on some iOS/Android builds for serviceWorker.ready / pushManager.subscribe).
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    p,
+    new Promise<T>((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} timed out after ${ms / 1000}s`)), ms),
+    ),
+  ]);
+}
+
 export async function subscribeToPush(): Promise<SubscribeResult> {
   if (pushSupport() !== "ok") return { status: "unsupported" };
   try {
@@ -70,15 +81,19 @@ export async function subscribeToPush(): Promise<SubscribeResult> {
     if (permission !== "granted") return { status: "denied" };
 
     const reg = await getRegistration();
-    await navigator.serviceWorker.ready;
+    await withTimeout(navigator.serviceWorker.ready, 15000, "Service worker activation");
 
     const existing = await reg.pushManager.getSubscription();
     const sub =
       existing ??
-      (await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as BufferSource,
-      }));
+      (await withTimeout(
+        reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as BufferSource,
+        }),
+        20000,
+        "Push subscribe",
+      ));
 
     const json = sub.toJSON();
     const p256dh = json.keys?.p256dh;
