@@ -10,7 +10,7 @@
 //    so a push failure can never block or alter a dismissal mutation.
 
 import { v } from "convex/values";
-import { mutation, internalQuery, internalMutation, internalAction } from "./_generated/server";
+import { mutation, action, internalQuery, internalMutation, internalAction } from "./_generated/server";
 import { internal, api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 
@@ -58,6 +58,27 @@ export const unsubscribe = mutation({
       .withIndex("by_endpoint", (q) => q.eq("endpoint", endpoint))
       .unique();
     if (existing) await ctx.db.delete(existing._id);
+  },
+});
+
+// Send a test notification to the caller's own device(s). Lets a staff member
+// confirm push is working without staging a real pickup event.
+export const sendTest = action({
+  args: { staffId: v.id("staff") },
+  handler: async (ctx, { staffId }): Promise<{ ok: boolean; reason?: string }> => {
+    const subs = await ctx.runQuery(internal.push.getSubsForStaff, { staffIds: [staffId] });
+    if (subs.length === 0) return { ok: false, reason: "no-subscription" };
+    const res = await ctx.runAction(internal.pushSend.send, {
+      subs,
+      payload: {
+        title: "jcamps test",
+        body: "Push notifications are working on this device 🎉",
+        url: "/",
+        tag: "test",
+      },
+    });
+    if ("skipped" in res && res.skipped) return { ok: false, reason: res.reason };
+    return { ok: true };
   },
 });
 

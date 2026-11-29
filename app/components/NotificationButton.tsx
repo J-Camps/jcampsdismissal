@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useAction } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { Bell, BellOff, BellRing } from "lucide-react";
@@ -24,6 +24,7 @@ export default function NotificationButton({ staffId }: { staffId: Id<"staff"> }
   const [msg, setMsg] = useState<string | null>(null);
   const subscribe = useMutation(api.push.subscribe);
   const unsubscribe = useMutation(api.push.unsubscribe);
+  const sendTest = useAction(api.push.sendTest);
 
   // Determine initial state once on mount.
   useEffect(() => {
@@ -76,6 +77,22 @@ export default function NotificationButton({ staffId }: { staffId: Id<"staff"> }
     }
   };
 
+  const test = async () => {
+    setMsg("Sending test…");
+    try {
+      const res = await sendTest({ staffId });
+      setMsg(
+        res.ok
+          ? "Test sent — check your notifications"
+          : res.reason === "disabled"
+            ? "Notifications are turned off on the server right now"
+            : "Couldn't send a test (no active subscription)",
+      );
+    } catch {
+      setMsg("Couldn't send a test");
+    }
+  };
+
   const disable = async () => {
     setState("working");
     setMsg(null);
@@ -92,6 +109,9 @@ export default function NotificationButton({ staffId }: { staffId: Id<"staff"> }
 
   const base =
     "fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-full shadow-lg px-4 py-2.5 text-sm font-semibold transition-colors";
+  // Inline pill for the on-state row (no fixed positioning — the wrapper handles it).
+  const pill =
+    "flex items-center gap-2 rounded-full shadow-lg px-4 py-2.5 text-sm font-semibold bg-white text-slate-700 border border-slate-200 transition-colors";
 
   if (state === "install-first") {
     return (
@@ -113,13 +133,22 @@ export default function NotificationButton({ staffId }: { staffId: Id<"staff"> }
         </div>
       )}
       {state === "on" ? (
-        <button
-          onClick={disable}
-          className={`${base} bg-white text-slate-700 border border-slate-200`}
-          title="Alerts on — tap to turn off on this device"
-        >
-          <BellRing size={16} style={{ color: "#023B64" }} /> Alerts on
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={test}
+            className={pill}
+            title="Send a test notification to this device"
+          >
+            Send test
+          </button>
+          <button
+            onClick={disable}
+            className={pill}
+            title="Alerts on — tap to turn off on this device"
+          >
+            <BellRing size={16} style={{ color: "#023B64" }} /> Alerts on
+          </button>
+        </div>
       ) : (
         <button
           onClick={enable}
