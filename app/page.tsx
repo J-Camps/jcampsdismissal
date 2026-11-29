@@ -5,6 +5,7 @@ import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc } from "@/convex/_generated/dataModel";
 import * as XLSX from "xlsx";
+import NotificationButton from "@/app/components/NotificationButton";
 import {
   Car, Footprints, Radio, User, Settings, Lock, Search, RotateCcw,
   Check, ChevronRight, AlertCircle, Clock, MapPin,
@@ -164,7 +165,12 @@ export default function App() {
 function AppRoot() {
   const [staff, setStaff] = useState<StaffDoc | null>(null);
   if (!staff) return <LockScreen onUnlock={setStaff} />;
-  return <RoleRouter staff={staff} onLogout={() => setStaff(null)} />;
+  return (
+    <>
+      <RoleRouter staff={staff} onLogout={() => setStaff(null)} />
+      <NotificationButton staffId={staff._id} />
+    </>
+  );
 }
 
 // ─── Lock Screen ─────────────────────────────────────────────────────────────

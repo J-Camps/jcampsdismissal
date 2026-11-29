@@ -1,7 +1,12 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
 
 const today = () => new Date().toISOString().split("T")[0];
+
+// Full display name for notifications (matches the UI's camperName helper).
+const displayName = (c: { name: string; preferredName?: string; lastName?: string }) =>
+  c.preferredName ? `${c.preferredName}${c.lastName ? " " + c.lastName : ""}` : c.name;
 
 // ─── Queries ────────────────────────────────────────────────────────────────
 
@@ -258,6 +263,15 @@ export const callByCode = mutation({
           staffName: source,
           timestamp: Date.now(),
         });
+        // Notify the camper's bunk counselor(s). Fire-and-forget; no-ops unless
+        // PUSH_ENABLED is on and a counselor has opted in on a device.
+        await ctx.scheduler.runAfter(0, internal.push.notifyCamperEvent, {
+          camperId: c._id,
+          title: "Pickup called",
+          body: `${displayName(c)} was called for pickup (${source})`,
+          url: "/",
+          tag: `called-${c._id}`,
+        });
       }
     }
   },
@@ -476,6 +490,7 @@ export const unconfirmWithBunk = mutation({
 export const markAbsent = mutation({
   args: { id: v.id("campers"), staffName: v.string() },
   handler: async (ctx, { id, staffName }) => {
+    const c = await ctx.db.get(id);
     await ctx.db.patch(id, { arrivalStatus: "Absent", bunkConfirmed: false });
     await ctx.db.insert("attendanceLogs", {
       camperId: id,
@@ -485,6 +500,14 @@ export const markAbsent = mutation({
       staffName,
       timestamp: Date.now(),
     });
+    if (c) {
+      await ctx.scheduler.runAfter(0, internal.push.notifyAdmins, {
+        title: "Camper marked absent",
+        body: `${displayName(c)} (${c.bunk}) marked absent by ${staffName}`,
+        url: "/",
+        tag: `absent-${id}`,
+      });
+    }
   },
 });
 
@@ -535,11 +558,20 @@ export const setAbsent = mutation({
   args: { id: v.id("campers"), absent: v.boolean(), staffName: v.string() },
   handler: async (ctx, { id, absent, staffName }) => {
     if (absent) {
+      const c = await ctx.db.get(id);
       await ctx.db.patch(id, { arrivalStatus: "Absent", bunkConfirmed: false, leftEarly: false });
       await ctx.db.insert("attendanceLogs", {
         camperId: id, date: today(), checkpoint: "Arrival",
         status: "Marked absent", staffName, timestamp: Date.now(),
       });
+      if (c) {
+        await ctx.scheduler.runAfter(0, internal.push.notifyAdmins, {
+          title: "Camper marked absent",
+          body: `${displayName(c)} (${c.bunk}) marked absent by ${staffName}`,
+          url: "/",
+          tag: `absent-${id}`,
+        });
+      }
     } else {
       const c = await ctx.db.get(id);
       if (c?.arrivalStatus === "Absent") await ctx.db.patch(id, { arrivalStatus: undefined });
@@ -699,6 +731,25 @@ export const setCheckpoint = mutation({
       staffName,
       timestamp: Date.now(),
     });
+
+    // Notify the camper's bunk counselor(s) on meaningful arrival/boarding
+    // events only (not every check/uncheck). Fire-and-forget; gated by switch.
+    const CHECKPOINT_MSG: Partial<Record<typeof checkpoint, string>> = {
+      MorningBusIn: "is on the morning bus",
+      MorningBusRoom: "arrived in the bus room",
+      AfterCare: "arrived at After Care",
+      AfternoonBusOnBoard: "boarded the afternoon bus",
+    };
+    const verb = CHECKPOINT_MSG[checkpoint];
+    if (value && verb) {
+      await ctx.scheduler.runAfter(0, internal.push.notifyCamperEvent, {
+        camperId: id,
+        title: "Attendance update",
+        body: `${displayName(camper)} ${verb}${label ? ` (${label})` : ""}`,
+        url: "/",
+        tag: `checkpoint-${checkpoint}-${id}`,
+      });
+    }
   },
 });
 

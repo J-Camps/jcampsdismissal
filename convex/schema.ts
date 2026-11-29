@@ -565,4 +565,19 @@ export default defineSchema({
     undoneAt: v.optional(v.number()),
   })
     .index("by_type", ["type"]),
+
+  // ── Web Push subscriptions (one row per staff device/browser) ──────────────
+  // Bound to a staffId at subscribe time because the app has no server auth.
+  // A staff member with no row here (e.g. last season's staff) can never be
+  // reached — push is strictly opt-in per device.
+  pushSubscriptions: defineTable({
+    staffId: v.id("staff"),
+    endpoint: v.string(),
+    p256dh: v.string(),
+    auth: v.string(),
+    userAgent: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index("by_staff", ["staffId"])
+    .index("by_endpoint", ["endpoint"]),
 });
