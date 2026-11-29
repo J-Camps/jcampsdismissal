@@ -5,17 +5,25 @@
 // (older iOS Safari in a tab, etc.) — they return a typed status instead of
 // throwing so the UI can show the right hint.
 
+// The VAPID PUBLIC key is not a secret — it is sent to every browser that
+// subscribes — so it is safe to commit as a fallback. This makes push work
+// without depending on a build-time env var (the private key stays in Convex).
+// Env var still wins if set, so the key can be rotated without a code change.
+const VAPID_PUBLIC_KEY =
+  process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
+  "BGyT71Qx7DzMO8BSD1KgNOfErQ_iSP3n5hnA3dTSUCMtSrzQg8KPKENhIuCITejOXY503eqasA4axXl8pg7ZdmA";
+
 export type PushSupport =
   | "ok"            // service worker + Push API available
   | "unsupported"   // no service worker / PushManager (e.g. iOS Safari tab)
-  | "no-vapid";     // public VAPID key not configured at build time
+  | "no-vapid";     // public VAPID key not configured
 
 export function pushSupport(): PushSupport {
   if (typeof window === "undefined") return "unsupported";
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
     return "unsupported";
   }
-  if (!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY) return "no-vapid";
+  if (!VAPID_PUBLIC_KEY) return "no-vapid";
   return "ok";
 }
 
@@ -69,9 +77,7 @@ export async function subscribeToPush(): Promise<SubscribeResult> {
       existing ??
       (await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(
-          process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
-        ) as BufferSource,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as BufferSource,
       }));
 
     const json = sub.toJSON();
