@@ -355,6 +355,10 @@ export const clearDailyState = mutation({
         leftEarly: undefined,
         tLeftEarly: undefined,
         attendanceNote: undefined,
+        // Before Care, After Care and bus check-offs. A stale After Care "In"
+        // would hide the bunk's called-for-pickup alert the next day.
+        dailyCheckpoints: undefined,
+        dailyCheckpointsOut: undefined,
       });
     }
     // Arrivals are part of today's live attendance, so clear those too.

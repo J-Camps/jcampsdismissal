@@ -5100,7 +5100,7 @@ function Admin() {
             <Upload size={15} className="rotate-180" /> Export CSV
           </button>
           <button onClick={() => {
-            if (confirm("Start new day?\n\nThis clears all today's live attendance (morning check-ins, bunk attendance, dismissal status).\n\nDaily overrides, future plans, and attendance history are NOT deleted.")) {
+            if (confirm("Start new day?\n\nThis clears all today's live attendance (morning check-ins, bunk attendance, Before Care, After Care and bus check-offs, dismissal status).\n\nDaily overrides, future plans, and attendance history are NOT deleted.")) {
               clearDailyState();
             }
           }}
@@ -8436,7 +8436,7 @@ function CamperUpload() {
 
         {/* Reset Attendance */}
         <button onClick={() => {
-            if (confirm("Reset all attendance?\n\nThis clears today's morning check-ins, In/Out status, arrivals, and dismissal state for all campers.\n\nCamper records, staff, and daily overrides are NOT deleted.")) {
+            if (confirm("Reset all attendance?\n\nThis clears today's morning check-ins, In/Out status, arrivals, Before Care, After Care and bus check-offs, and dismissal state for all campers.\n\nCamper records, staff, and daily overrides are NOT deleted.")) {
               clearDailyState();
             }
           }} disabled={!allCampers?.length}
