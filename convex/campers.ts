@@ -2,6 +2,7 @@ import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { NOTIFICATIONS_ENABLED } from "./featureFlags";
+import { addBeforeCareArrival, removeBeforeCareArrival } from "./morningCheckIns";
 
 const today = () => new Date().toISOString().split("T")[0];
 
@@ -748,6 +749,10 @@ export const setCheckpoint = mutation({
     }
 
     await ctx.db.patch(id, patch);
+    if (checkpoint === "BeforeCare") {
+      if (value) await addBeforeCareArrival(ctx, camper, staffName);
+      else await removeBeforeCareArrival(ctx, camper);
+    }
     await ctx.db.insert("attendanceLogs", {
       camperId: id,
       date: today(),
@@ -850,6 +855,7 @@ export const resetCareCheckpoint = mutation({
         dailyCheckpoints: { ...(camper.dailyCheckpoints ?? {}), [checkpoint]: false },
         dailyCheckpointsOut: { ...(camper.dailyCheckpointsOut ?? {}), [checkpoint]: false },
       });
+      if (checkpoint === "BeforeCare") await removeBeforeCareArrival(ctx, camper);
       await ctx.db.insert("attendanceLogs", {
         camperId: id,
         date: today(),

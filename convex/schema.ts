@@ -354,6 +354,8 @@ export default defineSchema({
     // Absent marks this check-in removed, so an undo can restore them.
     liftedAbsentOverride: v.optional(v.boolean()),
     liftedAbsentStatus:   v.optional(v.boolean()),
+    // Created by a Before Care check-in rather than on the Morning Check-In list.
+    fromBeforeCare:       v.optional(v.boolean()),
   })
     .index("by_camper_date", ["camperId", "date"])
     .index("by_date",        ["date"]),

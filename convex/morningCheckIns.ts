@@ -7,7 +7,7 @@
 
 import { query, mutation } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { canUseMorningCheckIn } from "./morningCheckInAccess";
 
@@ -22,6 +22,36 @@ export const getForDate = query({
       .collect();
   },
 });
+
+// Before Care "In" also means the camper has arrived at camp. Never replaces a
+// check-in already on the list, and never lifts an absent mark.
+export async function addBeforeCareArrival(ctx: MutationCtx, camper: Doc<"campers">, staffName: string) {
+  if (camper.isActive === false || camper.isExternal) return;
+  const date = today();
+  const existing = await ctx.db
+    .query("morningCheckIns")
+    .withIndex("by_camper_date", (q) => q.eq("camperId", camper._id).eq("date", date))
+    .first();
+  if (existing) return;
+  await ctx.db.insert("morningCheckIns", {
+    camperId: camper._id,
+    date,
+    checkedInAt: Date.now(),
+    checkedInBy: `${staffName} (Before Care)`,
+    fromBeforeCare: true,
+  });
+}
+
+// Undoing Before Care "In" removes only the arrival it created, and keeps it if
+// the bunk has since confirmed the camper is really here.
+export async function removeBeforeCareArrival(ctx: MutationCtx, camper: Doc<"campers">) {
+  if (camper.bunkConfirmed) return;
+  const row = await ctx.db
+    .query("morningCheckIns")
+    .withIndex("by_camper_date", (q) => q.eq("camperId", camper._id).eq("date", today()))
+    .first();
+  if (row?.fromBeforeCare) await ctx.db.delete(row._id);
+}
 
 async function requireAccess(ctx: MutationCtx, staffId: Id<"staff">) {
   const staff = await ctx.db.get(staffId);

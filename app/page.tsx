@@ -2027,7 +2027,7 @@ function MorningCheckIn({ staff, stickySearch = false }: { staff: StaffDoc; stic
                   <div className={`border-t px-4 py-3 ${asking === "undo" ? "bg-slate-50 border-slate-100" : "bg-amber-50 border-amber-200"}`}>
                     <p className="text-sm text-slate-700 mb-2">
                       {asking === "undo"
-                        ? `Checked in by ${record?.checkedInBy ?? "staff"}. Undo this check-in?${atBunk ? " Their bunk attendance won't change." : ""}`
+                        ? `Checked in by ${record?.checkedInBy ?? "staff"}. Undo this check-in?${c.dailyCheckpoints?.BeforeCare ? " They'll still be marked In at Before Care." : ""}${atBunk ? " Their bunk attendance won't change." : ""}`
                         : "Marked absent today. If they're here, checking in removes the absent mark."}
                     </p>
                     <div className="flex gap-2">
