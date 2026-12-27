@@ -1,6 +1,7 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
+import { NOTIFICATIONS_ENABLED } from "./featureFlags";
 
 const today = () => new Date().toISOString().split("T")[0];
 
@@ -165,6 +166,7 @@ export const create = mutation({
     hasAllergies: v.optional(v.boolean()),
     allergyDetails: v.optional(v.string()),
     hasNotes: v.optional(v.boolean()),
+    swimCamp: v.optional(v.boolean()),
     beforeCare: v.optional(v.boolean()),
     afterCare: v.optional(v.boolean()),
     defaultMorningArrival: v.optional(v.string()),
@@ -202,8 +204,9 @@ export const adminEdit = mutation({
     photoUrl: v.optional(v.string()),
     allergyNotes: v.optional(v.string()),
     camperNotes: v.optional(v.string()),
+    swimCamp: v.optional(v.boolean()),
   },
-  handler: async (ctx, { id, staffName, allergyNotes, camperNotes, preferredName, ...fields }) => {
+  handler: async (ctx, { id, staffName, allergyNotes, camperNotes, preferredName, swimCamp, ...fields }) => {
     const camper = await ctx.db.get(id);
     if (!camper) return;
 
@@ -221,6 +224,8 @@ export const adminEdit = mutation({
       patch.camperNotes = camperNotes.trim() || undefined;
       patch.hasNotes = !!camperNotes.trim();
     }
+    // Only when it really changes, so untagged campers don't gain log noise.
+    if (swimCamp !== undefined && swimCamp !== !!camper.swimCamp) patch.swimCamp = swimCamp;
 
     // Build audit log of what changed
     const changes: string[] = [];
@@ -265,13 +270,15 @@ export const callByCode = mutation({
         });
         // Notify the camper's bunk counselor(s). Fire-and-forget; no-ops unless
         // PUSH_ENABLED is on and a counselor has opted in on a device.
-        await ctx.scheduler.runAfter(0, internal.push.notifyCamperEvent, {
-          camperId: c._id,
-          title: "Pickup called",
-          body: `${displayName(c)} was called for pickup (${source})`,
-          url: "/",
-          tag: `called-${c._id}`,
-        });
+        if (NOTIFICATIONS_ENABLED) {
+          await ctx.scheduler.runAfter(0, internal.push.notifyCamperEvent, {
+            camperId: c._id,
+            title: "Pickup called",
+            body: `${displayName(c)} was called for pickup (${source})`,
+            url: "/",
+            tag: `called-${c._id}`,
+          });
+        }
       }
     }
   },
@@ -344,11 +351,18 @@ export const clearDailyState = mutation({
         arrivalStatus: undefined,
         arrivalType: undefined,
         bunkConfirmed: undefined,
+        tBunkConfirmed: undefined,
         leftEarly: undefined,
         tLeftEarly: undefined,
         attendanceNote: undefined,
       });
     }
+    // Arrivals are part of today's live attendance, so clear those too.
+    const checkIns = await ctx.db
+      .query("morningCheckIns")
+      .withIndex("by_date", (q) => q.eq("date", today()))
+      .collect();
+    for (const r of checkIns) await ctx.db.delete(r._id);
   },
 });
 
@@ -377,6 +391,11 @@ export const deleteAllCampers = mutation({
 
     const logs = await ctx.db.query("attendanceLogs").collect();
     for (const r of logs) {
+      if (camperIds.has(r.camperId)) await ctx.db.delete(r._id);
+    }
+
+    const checkIns = await ctx.db.query("morningCheckIns").collect();
+    for (const r of checkIns) {
       if (camperIds.has(r.camperId)) await ctx.db.delete(r._id);
     }
 
@@ -416,6 +435,8 @@ export const deleteCampersBatch = mutation({
       for (const r of await ctx.db.query("lunchRecords").withIndex("by_camper_date", q => q.eq("camperId", id)).collect())
         await ctx.db.delete(r._id);
       for (const r of await ctx.db.query("periodAttendanceRecords").withIndex("by_camper_date", q => q.eq("camperId", id)).collect())
+        await ctx.db.delete(r._id);
+      for (const r of await ctx.db.query("morningCheckIns").withIndex("by_camper_date", q => q.eq("camperId", id)).collect())
         await ctx.db.delete(r._id);
       for (const r of await ctx.db.query("trackAttendanceRecords").withIndex("by_camper_date", q => q.eq("camperId", id)).collect())
         await ctx.db.delete(r._id);
@@ -467,7 +488,7 @@ export const confirmWithBunk = mutation({
     const camper = await ctx.db.get(id);
     if (!camper) return;
 
-    await ctx.db.patch(id, { bunkConfirmed: true, leftEarly: undefined, arrivalStatus: "Arrived" });
+    await ctx.db.patch(id, { bunkConfirmed: true, tBunkConfirmed: Date.now(), leftEarly: undefined, arrivalStatus: "Arrived" });
     await ctx.db.insert("attendanceLogs", {
       camperId: id,
       date: today(),
@@ -482,7 +503,7 @@ export const confirmWithBunk = mutation({
 export const unconfirmWithBunk = mutation({
   args: { id: v.id("campers") },
   handler: async (ctx, { id }) => {
-    await ctx.db.patch(id, { bunkConfirmed: undefined, leftEarly: undefined, tLeftEarly: undefined });
+    await ctx.db.patch(id, { bunkConfirmed: undefined, tBunkConfirmed: undefined, leftEarly: undefined, tLeftEarly: undefined });
   },
 });
 
@@ -500,7 +521,7 @@ export const markAbsent = mutation({
       staffName,
       timestamp: Date.now(),
     });
-    if (c) {
+    if (c && NOTIFICATIONS_ENABLED) {
       await ctx.scheduler.runAfter(0, internal.push.notifyAdmins, {
         title: "Camper marked absent",
         body: `${displayName(c)} (${c.bunk}) marked absent by ${staffName}`,
@@ -564,7 +585,7 @@ export const setAbsent = mutation({
         camperId: id, date: today(), checkpoint: "Arrival",
         status: "Marked absent", staffName, timestamp: Date.now(),
       });
-      if (c) {
+      if (c && NOTIFICATIONS_ENABLED) {
         await ctx.scheduler.runAfter(0, internal.push.notifyAdmins, {
           title: "Camper marked absent",
           body: `${displayName(c)} (${c.bunk}) marked absent by ${staffName}`,
@@ -741,7 +762,7 @@ export const setCheckpoint = mutation({
       AfternoonBusOnBoard: "boarded the afternoon bus",
     };
     const verb = CHECKPOINT_MSG[checkpoint];
-    if (value && verb) {
+    if (NOTIFICATIONS_ENABLED && value && verb) {
       await ctx.scheduler.runAfter(0, internal.push.notifyCamperEvent, {
         camperId: id,
         title: "Attendance update",
@@ -879,6 +900,7 @@ export const adminUpdate = mutation({
     photoUrl: v.optional(v.string()),
     allergyDetails: v.optional(v.string()),
     camperNotes: v.optional(v.string()),
+    swimCamp: v.optional(v.boolean()),
     lunchInfo: v.optional(v.string()),
     periodGroups: v.optional(v.record(v.string(), v.string())),
     isActive: v.optional(v.boolean()),
@@ -886,7 +908,7 @@ export const adminUpdate = mutation({
     walkPermission: v.optional(v.boolean()),
     afterCareProgram: v.optional(v.string()),
   },
-  handler: async (ctx, { id, staffName, allergyDetails, camperNotes, preferredName, ...fields }) => {
+  handler: async (ctx, { id, staffName, allergyDetails, camperNotes, preferredName, swimCamp, ...fields }) => {
     const camper = await ctx.db.get(id);
     if (!camper) return;
 
@@ -904,6 +926,8 @@ export const adminUpdate = mutation({
       patch.camperNotes = camperNotes.trim() || undefined;
       patch.hasNotes = !!camperNotes.trim();
     }
+    // Only when it really changes, so untagged campers don't gain log noise.
+    if (swimCamp !== undefined && swimCamp !== !!camper.swimCamp) patch.swimCamp = swimCamp;
 
     const changes: string[] = [];
     for (const [key, val] of Object.entries(patch)) {
@@ -935,6 +959,7 @@ export const adminCreate = mutation({
     photoUrl: v.optional(v.string()),
     allergyDetails: v.optional(v.string()),
     camperNotes: v.optional(v.string()),
+    swimCamp: v.optional(v.boolean()),
     lunchInfo: v.optional(v.string()),
     busStop: v.optional(v.string()),
     walkPermission: v.optional(v.boolean()),

@@ -1,6 +1,7 @@
 // Web Push for staff devices.
 //
 // Safety model:
+//  • Feature flag: NOTIFICATIONS_ENABLED (featureFlags.ts) must be true.
 //  • Kill switch: nothing is ever sent unless the Convex env var PUSH_ENABLED
 //    is exactly "true". With it off, every hook still runs but `send` no-ops.
 //  • Opt-in only: a notification reaches a device only if that device created a
@@ -13,6 +14,7 @@ import { v } from "convex/values";
 import { mutation, action, internalQuery, internalMutation, internalAction } from "./_generated/server";
 import { internal, api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { NOTIFICATIONS_ENABLED } from "./featureFlags";
 
 // ── Client-facing: subscribe / unsubscribe ──────────────────────────────────
 
@@ -148,7 +150,7 @@ export const prune = internalMutation({
 // The actual sender lives in ./pushSend ("use node") because web-push needs
 // the Node runtime, which Convex only allows in a Node-only file.
 
-const ENABLED = () => process.env.PUSH_ENABLED === "true";
+const ENABLED = () => NOTIFICATIONS_ENABLED && process.env.PUSH_ENABLED === "true";
 
 // ── Internal: fan-out entry points (called from mutation hooks) ─────────────
 

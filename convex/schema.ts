@@ -196,6 +196,9 @@ export default defineSchema({
     hasAllergies: v.optional(v.boolean()),
     allergyDetails: v.optional(v.string()), // short allergy summary for counselors
     hasNotes: v.optional(v.boolean()),
+    // Swim Camp tag: helps staff gather swimmers for their lesson. Informational
+    // only; never affects bunk, attendance, transport or dismissal.
+    swimCamp: v.optional(v.boolean()),
     lunchInfo: v.optional(v.string()),      // blank = buys lunch, non-blank = what they bring
 
     // ── Default logistics (permanent plan, not date-scoped) ──────────────
@@ -245,6 +248,7 @@ export default defineSchema({
     arrivalStatus: v.optional(v.union(v.literal("NotArrived"), v.literal("Arrived"), v.literal("Absent"))),
     arrivalType: v.optional(ARRIVAL_TYPE),
     bunkConfirmed: v.optional(v.boolean()),
+    tBunkConfirmed: v.optional(v.number()), // when bunkConfirmed was set; exposes a stale In from a prior day
     leftEarly: v.optional(v.boolean()),
     tLeftEarly: v.optional(v.number()),
     attendanceNote: v.optional(v.string()),
@@ -336,6 +340,20 @@ export default defineSchema({
     resolvedBy:     v.string(),
     resolvedAt:     v.number(),
     resolutionNote: v.optional(v.string()),
+  })
+    .index("by_camper_date", ["camperId", "date"])
+    .index("by_date",        ["date"]),
+
+  // ── Master Morning Check-In (arrived at camp) ────────────────────────────
+  // One row per camper per day. Separate from bunk attendance (bunkConfirmed).
+  morningCheckIns: defineTable({
+    camperId:    v.id("campers"),
+    date:        v.string(),               // "YYYY-MM-DD"
+    checkedInAt: v.number(),
+    checkedInBy: v.string(),
+    // Absent marks this check-in removed, so an undo can restore them.
+    liftedAbsentOverride: v.optional(v.boolean()),
+    liftedAbsentStatus:   v.optional(v.boolean()),
   })
     .index("by_camper_date", ["camperId", "date"])
     .index("by_date",        ["date"]),

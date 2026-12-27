@@ -6,6 +6,7 @@ import { api } from "@/convex/_generated/api";
 import type { Doc } from "@/convex/_generated/dataModel";
 import * as XLSX from "xlsx";
 import NotificationButton from "@/app/components/NotificationButton";
+import { NOTIFICATIONS_ENABLED } from "@/convex/featureFlags";
 import {
   Car, Footprints, Radio, User, Settings, Lock, Search, RotateCcw,
   Check, ChevronRight, AlertCircle, Clock, MapPin,
@@ -13,7 +14,7 @@ import {
   X, Hash, BookOpen, Bus, ArrowRight, StickyNote,
   CheckCircle2, ChevronLeft, Upload, Users, Building2, Calendar, UtensilsCrossed,
   Route, Moon, Drama, CalendarDays, Pencil, FileSpreadsheet,
-  History as HistoryIcon, Megaphone,
+  History as HistoryIcon, Megaphone, Waves, ClipboardCheck,
 } from "lucide-react";
 
 // ─── Brand colors (JCC Greater Boston) ───────────────────────────────────────
@@ -153,6 +154,15 @@ function getCampusPresence(c: CamperDoc): CampusPresenceResult {
 const camperName = (c: CamperDoc) =>
   c.preferredName ? `${c.preferredName}${c.lastName ? " " + c.lastName : ""}` : c.name;
 
+// Swim Camp tag. Solid (other tags are pastel) so swimmers are quick to spot.
+function SwimCampTag() {
+  return (
+    <span className="text-[10px] font-bold text-white bg-cyan-700 px-1.5 py-0.5 rounded-full tracking-wide inline-flex items-center gap-0.5 whitespace-nowrap flex-shrink-0">
+      <Waves size={9} />SWIM CAMP
+    </span>
+  );
+}
+
 // ─── Root ────────────────────────────────────────────────────────────────────
 
 export default function App() {
@@ -168,7 +178,7 @@ function AppRoot() {
   return (
     <>
       <RoleRouter staff={staff} onLogout={() => setStaff(null)} />
-      <NotificationButton staffId={staff._id} />
+      {NOTIFICATIONS_ENABLED && <NotificationButton staffId={staff._id} />}
     </>
   );
 }
@@ -255,9 +265,9 @@ function renderRoleView(role: Role, staff: StaffDoc): React.ReactNode {
     case "counselor":  return <CounselorView staff={staff} />;
     case "specialist": return <SpecialistView staff={staff} />;
     case "runner":     return <RunnerViewForStaff staff={staff} />;
-    case "carline":    return <Caller source="Carline" />;
-    case "walkup":     return <Caller source="Walk-Up" />;
-    case "frontdesk":  return <Caller source="Walk-Up" title="Front Desk" allowLookup={false} />;
+    case "carline":    return <WithMorningCheckIn staff={staff} label="Carline"><Caller source="Carline" /></WithMorningCheckIn>;
+    case "walkup":     return <WithMorningCheckIn staff={staff} label="Walk-Up"><Caller source="Walk-Up" /></WithMorningCheckIn>;
+    case "frontdesk":  return <WithMorningCheckIn staff={staff} label="Front Desk"><Caller source="Walk-Up" title="Front Desk" allowLookup={false} /></WithMorningCheckIn>;
     case "dispatcher": return <Dispatcher />;
     case "beforecare": return <CareView staff={staff} kind="BeforeCare" />;
     case "aftercare":  return <CareView staff={staff} kind="AfterCare" />;
@@ -359,7 +369,7 @@ function MobileHeader({ staff, onLogout }: { staff: StaffDoc; onLogout: () => vo
   );
 }
 
-type AdminSection = "campers" | "transport" | "extday" | "bunk" | "admin" | "staff" | "upload" | "structure" | "periods" | "tracks" | "lunch" | "schedule" | "history";
+type AdminSection = "campers" | "checkin" | "transport" | "extday" | "bunk" | "admin" | "staff" | "upload" | "structure" | "periods" | "tracks" | "lunch" | "schedule" | "history";
 type TransportSub = "carline" | "walkup" | "dispatcher" | "runner" | "bus";
 type ExtDaySub    = "beforecare" | "aftercare";
 
@@ -370,6 +380,7 @@ function MultiTabShell({ staff, onLogout }: { staff: StaffDoc; onLogout: () => v
 
   const sections: { id: AdminSection; label: string; icon: React.ReactNode }[] = [
     { id: "campers",   label: "Dashboard",  icon: <Users size={18} /> },
+    { id: "checkin",   label: "Check-In",   icon: <ClipboardCheck size={18} /> },
     { id: "transport", label: "Transport",  icon: <Car size={18} /> },
     { id: "extday",    label: "Ext. Day",   icon: <Clock size={18} /> },
     { id: "bunk",      label: "Bunk",       icon: <BookOpen size={18} /> },
@@ -466,6 +477,7 @@ function MultiTabShell({ staff, onLogout }: { staff: StaffDoc; onLogout: () => v
         )}
 
         {section === "campers"  && <CamperDashboard staff={staff} />}
+        {section === "checkin"  && <MorningCheckIn staff={staff} />}
         {section === "bunk"     && <AdminBunkView staff={staff} />}
         {section === "schedule" && <ScheduleView />}
         {section === "admin"    && <Admin />}
@@ -795,9 +807,11 @@ function dotColor(val: string): string {
   return "bg-green-400";
 }
 
-function CamperDashboardRow({ row, onClick }: { row: CamperRow; onClick: () => void }) {
+function CamperDashboardRow({ row, atCampSince, onClick }: { row: CamperRow; atCampSince?: number; onClick: () => void }) {
   const { camper } = row;
-  const chip     = DASHBOARD_STATUS_CHIP[row.campusStatus];
+  // Checked in at morning drop-off but not yet In at their bunk: "Not Here"
+  // would be wrong, so say where things stand.
+  const chip     = atCampSince ? { label: "Not at bunk", style: "bg-amber-100 text-amber-800" } : DASHBOARD_STATUS_CHIP[row.campusStatus];
   const bg       = avatarBg(camper.name);
   const initial  = (camper.preferredName ?? camper.name).charAt(0).toUpperCase();
   const displayName = camper.preferredName
@@ -825,10 +839,11 @@ function CamperDashboardRow({ row, onClick }: { row: CamperRow; onClick: () => v
 
       {/* Content */}
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-1.5">
-          <span className="font-semibold text-slate-800 text-sm truncate">{displayName}</span>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="font-semibold text-slate-800 text-sm truncate max-w-full">{displayName}</span>
           {camper.hasAllergies && <AlertTriangle size={11} className="text-red-500 flex-shrink-0" />}
           {camper.hasNotes     && <StickyNote    size={11} className="text-blue-400 flex-shrink-0" />}
+          {camper.swimCamp     && <SwimCampTag />}
         </div>
         <p className="text-xs text-slate-500 mt-0.5">
           {camper.bunk}{camper.arrivalMethod ? ` · ${camper.arrivalMethod}` : ""}
@@ -888,9 +903,11 @@ function countsFor(rows: CamperRow[]) {
 function CamperDashboard({ staff }: { staff: StaffDoc }) {
   const campers = useQuery(api.campers.list);
   const campStructure = useQuery(api.campStructure.list);
+  const checkIns = useQuery(api.morningCheckIns.getForDate, { date: useToday() });
 
   const [search,         setSearch]         = useState("");
   const [statusFilter,   setStatusFilter]   = useState<"all" | "Here" | "NotHere">("all");
+  const [swimOnly,       setSwimOnly]       = useState(false);
   const [groupBy,        setGroupBy]        = useState<DashGroupBy>("camp");
   const [expandedTop,    setExpandedTop]    = useState<Set<string>>(new Set());
   const [expandedSub,    setExpandedSub]    = useState<Set<string>>(new Set());
@@ -904,12 +921,20 @@ function CamperDashboard({ staff }: { staff: StaffDoc }) {
   const hereCount       = rows.filter(r => r.campusStatus === "Here").length;
   const notHereCount    = rows.filter(r => r.campusStatus === "NotHere").length;
   const absentCount     = internalCampers.filter(c => c.arrivalStatus === "Absent").length;
-  const notArrivedCount = internalCampers.filter(c => !c.arrivalStatus || c.arrivalStatus === "NotArrived").length;
+  const checkedInAt     = new Map((checkIns ?? []).map(r => [r.camperId as string, r.checkedInAt]));
+  // Arrived at camp this morning but the bunk hasn't accounted for them yet.
+  const atCampSince     = (r: CamperRow) =>
+    r.campusStatus === "NotHere" && !r.camper.bunkConfirmed && r.camper.arrivalStatus !== "Absent" && r.camper.status !== "Dismissed"
+      ? checkedInAt.get(r.camper._id) : undefined;
+  const notAtBunkCount  = rows.filter(r => atCampSince(r)).length;
+  const swimCount       = internalCampers.filter(c => c.swimCamp).length;
+  const notArrivedCount = internalCampers.filter(c => (!c.arrivalStatus || c.arrivalStatus === "NotArrived") && !checkedInAt.has(c._id)).length;
   const dismissedCount  = rows.filter(r => r.dismissal === "Dismissed" || r.dismissal === "Left for Day").length;
 
   const q = search.toLowerCase().trim();
   const filtered = rows.filter(r => {
     if (statusFilter !== "all" && r.campusStatus !== statusFilter) return false;
+    if (swimOnly && !r.camper.swimCamp) return false;
     if (q) {
       const name = `${r.camper.preferredName ?? r.camper.name} ${r.camper.lastName ?? ""}`.toLowerCase();
       if (!name.includes(q) && !String(r.camper.code).includes(q)) return false;
@@ -918,7 +943,7 @@ function CamperDashboard({ staff }: { staff: StaffDoc }) {
   });
 
   // When actively searching/filtering, auto-expand everything so matches are visible.
-  const autoExpand = q.length > 0 || statusFilter !== "all";
+  const autoExpand = q.length > 0 || statusFilter !== "all" || swimOnly;
 
   // Build structure lookup: bunk → { camp, division }
   const structureMap = new Map<string, { camp: string; division: string }>();
@@ -931,7 +956,7 @@ function CamperDashboard({ staff }: { staff: StaffDoc }) {
   const hierarchy = new Map<string, Map<string, CamperRow[]>>();
 
   // Seed from camp structure first so all bunks/divisions appear even if empty
-  if (campStructure && campStructure.length > 0 && !q && statusFilter === "all") {
+  if (campStructure && campStructure.length > 0 && !q && statusFilter === "all" && !swimOnly) {
     for (const s of campStructure) {
       if (s.isActive === false) continue;
       if (s.camp === "Unassigned" || s.division === "Unassigned") continue;
@@ -1028,6 +1053,7 @@ function CamperDashboard({ staff }: { staff: StaffDoc }) {
         <p className="text-xs text-slate-400 text-center mt-2 pt-2 border-t border-slate-100">
           {internalCampers.length} enrolled
           {notArrivedCount > 0  ? ` · ${notArrivedCount} not arrived` : ""}
+          {notAtBunkCount > 0   ? ` · ${notAtBunkCount} at camp, not at bunk` : ""}
           {absentCount > 0      ? ` · ${absentCount} absent` : ""}
           {dismissedCount > 0   ? ` · ${dismissedCount} dismissed` : ""}
         </p>
@@ -1055,6 +1081,14 @@ function CamperDashboard({ staff }: { staff: StaffDoc }) {
             </button>
           ))}
         </div>
+        {(swimCount > 0 || swimOnly) && (
+          <button onClick={() => setSwimOnly(v => !v)} aria-pressed={swimOnly}
+            className={`text-xs font-semibold px-2.5 py-2 rounded-xl border flex items-center gap-1 transition-colors ${
+              swimOnly ? "bg-cyan-700 border-cyan-700 text-white" : "bg-white border-slate-200 text-slate-500"
+            }`}>
+            <Waves size={13} /> Swim Camp {swimCount}
+          </button>
+        )}
         {!autoExpand && (
           <div className="ml-auto flex gap-2">
             <button onClick={expandAll} className="text-xs text-slate-500 font-medium underline">Expand all</button>
@@ -1109,7 +1143,7 @@ function CamperDashboard({ staff }: { staff: StaffDoc }) {
                       // No sub-level: list rows directly
                       <div className="p-2.5 space-y-2 bg-slate-50/50">
                         {allRows.map(row => (
-                          <CamperDashboardRow key={row.camper._id} row={row} onClick={() => setSelectedCamper(row.camper)} />
+                          <CamperDashboardRow key={row.camper._id} row={row} atCampSince={atCampSince(row)} onClick={() => setSelectedCamper(row.camper)} />
                         ))}
                       </div>
                     )
@@ -1158,7 +1192,7 @@ function CamperDashboard({ staff }: { staff: StaffDoc }) {
                                     {bunkOpen && (
                                       <div className="px-2.5 pb-2 space-y-2 bg-slate-50/50">
                                         {bunkRows.map(row => (
-                                          <CamperDashboardRow key={row.camper._id} row={row} onClick={() => setSelectedCamper(row.camper)} />
+                                          <CamperDashboardRow key={row.camper._id} row={row} atCampSince={atCampSince(row)} onClick={() => setSelectedCamper(row.camper)} />
                                         ))}
                                       </div>
                                     )}
@@ -1188,7 +1222,7 @@ function CamperDashboard({ staff }: { staff: StaffDoc }) {
                             {subOpen && (
                               <div className="px-2.5 pb-2.5 space-y-2 bg-slate-50/50">
                                 {subRows.map(row => (
-                                  <CamperDashboardRow key={row.camper._id} row={row} onClick={() => setSelectedCamper(row.camper)} />
+                                  <CamperDashboardRow key={row.camper._id} row={row} atCampSince={atCampSince(row)} onClick={() => setSelectedCamper(row.camper)} />
                                 ))}
                               </div>
                             )}
@@ -1205,7 +1239,7 @@ function CamperDashboard({ staff }: { staff: StaffDoc }) {
 
       {selectedCamper && (
         <CamperDetailSheet
-          camper={selectedCamper}
+          camper={campers.find(c => c._id === selectedCamper._id) ?? selectedCamper}
           onClose={() => setSelectedCamper(null)}
           staffName={staff.name}
           isAdmin
@@ -1344,6 +1378,7 @@ function CamperDetailSheet({ camper, onClose, hideCode = false, staffName, isAdm
         <div className="overflow-y-auto flex-1 px-4 pt-4 pb-8 space-y-4">
 
           {/* Allergy / notes alerts */}
+          {camper.swimCamp && <SwimCampTag />}
           {(camper.hasAllergies || camper.hasNotes) && (
             <div className="space-y-2">
               {camper.hasAllergies && (
@@ -1577,6 +1612,19 @@ const stayLateEvent = (ov?: { afternoonDismissal?: string } | null): string | nu
 const StayLateIcon = ({ event, size }: { event: string; size?: number }) =>
   event === THEATER ? <Drama size={size} /> : <Moon size={size} />;
 
+function SwimCampToggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="flex items-center gap-3 border border-slate-200 rounded-xl px-3 py-2.5 cursor-pointer">
+      <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} className="w-5 h-5 accent-cyan-700 flex-shrink-0" />
+      <span className="flex-1">
+        <span className="text-sm font-semibold text-slate-700 block">Swim Camp</span>
+        <span className="text-xs text-slate-500">Shows a tag so staff can gather swimmers. Doesn&apos;t change bunk or dismissal.</span>
+      </span>
+      {checked && <SwimCampTag />}
+    </label>
+  );
+}
+
 function AdminCamperEditForm({ camper, staffName, onDone }: { camper: CamperDoc; staffName: string; onDone: () => void }) {
   const adminEdit = useMutation(api.campers.adminEdit);
   const [form, setForm] = useState({
@@ -1591,6 +1639,7 @@ function AdminCamperEditForm({ camper, staffName, onDone }: { camper: CamperDoc;
     allergyNotes: camper.allergyDetails ?? "",
     camperNotes: camper.camperNotes ?? "",
   });
+  const [swimCamp, setSwimCamp] = useState(!!camper.swimCamp);
   const [saving, setSaving] = useState(false);
 
   const handleSave = async () => {
@@ -1614,6 +1663,7 @@ function AdminCamperEditForm({ camper, staffName, onDone }: { camper: CamperDoc;
       photoUrl: form.photoUrl.trim() || undefined,
       allergyNotes: form.allergyNotes,
       camperNotes: form.camperNotes,
+      swimCamp,
     });
     setSaving(false);
     onDone();
@@ -1670,6 +1720,7 @@ function AdminCamperEditForm({ camper, staffName, onDone }: { camper: CamperDoc;
             rows={2} placeholder="Leave blank if no notes"
             className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none resize-none" />
         </div>
+        <SwimCampToggle checked={swimCamp} onChange={setSwimCamp} />
         <div className="flex gap-2">
           <button onClick={onDone}
             className="flex-1 py-2.5 text-sm font-semibold text-slate-500 bg-slate-100 rounded-xl active:bg-slate-200">
@@ -1683,6 +1734,330 @@ function AdminCamperEditForm({ camper, staffName, onDone }: { camper: CamperDoc;
         </div>
       </div>
     </div>
+  );
+}
+
+// ─── Master Morning Check-In ──────────────────────────────────────────────────
+// "Arrived at camp" for the whole roster, alphabetical by last name. Separate
+// from bunk attendance: checking a camper in here never marks them In at their
+// bunk, so campers who arrived but haven't reached their bunk stay visible.
+
+type CheckInFilter = "all" | "waiting" | "notAtBunk" | "swim";
+
+// Legacy records can hold the full name in `name` with no lastName.
+function sortableName(c: CamperDoc): { first: string; last: string } {
+  const first = (c.preferredName ?? c.name).trim();
+  if (c.lastName?.trim()) return { first, last: c.lastName.trim() };
+  const parts = first.split(/\s+/);
+  return parts.length > 1 ? { first: parts.slice(0, -1).join(" "), last: parts[parts.length - 1] } : { first, last: "" };
+}
+
+// Lowercase, no accents or punctuation, so "obrien" finds "O'Brien".
+const searchable = (s: string) =>
+  s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9\s]/g, "");
+
+// A bunk "In" only counts if it was tapped on that day. Without this, attendance
+// left over from a missed "New Day" would hide a camper who never reached their bunk.
+const bunkInOn = (c: CamperDoc, date: string) =>
+  !!c.bunkConfirmed && !!c.tBunkConfirmed && new Date(c.tBunkConfirmed).toISOString().split("T")[0] === date;
+
+// Re-renders when the day changes, so a tablet left on overnight moves to today.
+function useToday(): string {
+  const [day, setDay] = useState(today());
+  useEffect(() => {
+    const t = setInterval(() => setDay(today()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  return day;
+}
+
+// Keeps a caller-type role's existing screen as the default and adds a Check-In tab.
+function WithMorningCheckIn({ staff, label, children }: { staff: StaffDoc; label: string; children: React.ReactNode }) {
+  const [view, setView] = useState<"role" | "checkin">("role");
+  return (
+    <>
+      <div className="flex gap-1.5 bg-white border border-slate-200 rounded-2xl p-1.5 mb-4">
+        {([["role", label], ["checkin", "Morning Check-In"]] as const).map(([id, text]) => (
+          <button key={id} onClick={() => setView(id)}
+            className="flex-1 py-2 rounded-xl text-sm font-semibold transition-colors"
+            style={view === id ? { backgroundColor: "#023B64", color: "#fff" } : { color: "#64748b" }}>
+            {text}
+          </button>
+        ))}
+      </div>
+      {view === "checkin" ? <MorningCheckIn staff={staff} stickySearch /> : children}
+    </>
+  );
+}
+
+function MorningCheckIn({ staff, stickySearch = false }: { staff: StaffDoc; stickySearch?: boolean }) {
+  const currentDay = useToday();
+  const [pickedDate, setPickedDate] = useState<string | null>(null); // null = follow today
+  const date = pickedDate ?? currentDay;
+  const isToday = date === currentDay;
+
+  const campers   = useQuery(api.campers.list);
+  const checkIns  = useQuery(api.morningCheckIns.getForDate, { date });
+  const overrides = useQuery(api.dailyOverrides.getForDate, { date });
+  const checkIn   = useMutation(api.morningCheckIns.checkIn);
+  const undo      = useMutation(api.morningCheckIns.undo);
+
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<CheckInFilter>("all");
+  // Campers waiting when the "Not checked in" filter was opened. They stay put
+  // after being checked in, so rows don't jump under a fast second tap.
+  const [heldIds, setHeldIds] = useState<Set<string>>(new Set());
+  const [pending, setPending] = useState<Set<string>>(new Set());
+  const [confirming, setConfirming] = useState<{ id: string; kind: "undo" | "absent" } | null>(null);
+  const [error, setError] = useState("");
+  const [selected, setSelected] = useState<CamperDoc | null>(null);
+
+  if (campers === undefined || checkIns === undefined || overrides === undefined) return <Loading />;
+
+  const checkInMap  = new Map(checkIns.map(r => [r.camperId as string, r]));
+  const overrideMap = new Map(overrides.map(o => [o.camperId as string, o]));
+
+  const rows = campers
+    .filter(c => c.isActive !== false && !c.isExternal)
+    .map(c => {
+      const override = overrideMap.get(c._id);
+      const record = checkInMap.get(c._id);
+      const isAbsent = override?.isAbsent === true || (isToday && c.arrivalStatus === "Absent");
+      const atBunk = isToday && bunkInOn(c, date);
+      return {
+        c, override, record, isAbsent, atBunk, ...sortableName(c),
+        // Bunk "Out" still means the bunk accounted for them.
+        notAtBunk: isToday && !!record && !atBunk,
+      };
+    })
+    .sort((a, b) => (a.last || a.first).localeCompare(b.last || b.first) || a.first.localeCompare(b.first));
+
+  const checkedIn  = rows.filter(r => r.record);
+  const expected   = rows.filter(r => r.record || !r.isAbsent);
+  const waiting    = rows.filter(r => !r.record && !r.isAbsent);
+  const notAtBunk  = rows.filter(r => r.notAtBunk);
+  const swimmers   = rows.filter(r => r.c.swimCamp);
+  const absentCount = rows.filter(r => !r.record && r.isAbsent).length;
+  const staleBunkCount = isToday ? rows.filter(r => r.c.bunkConfirmed && !r.atBunk).length : 0;
+
+  const activeFilter = filter === "notAtBunk" && !isToday ? "all" : filter;
+  const terms = searchable(search).split(/\s+/).filter(Boolean);
+  const visible = rows.filter(r => {
+    if (activeFilter === "waiting" && !(heldIds.has(r.c._id) || (!r.record && !r.isAbsent))) return false;
+    if (activeFilter === "notAtBunk" && !r.notAtBunk) return false;
+    if (activeFilter === "swim" && !r.c.swimCamp) return false;
+    const name = searchable(`${r.first} ${r.last}`);
+    return terms.every(t => name.includes(t));
+  });
+
+  const chooseFilter = (f: CheckInFilter) => {
+    setHeldIds(f === "waiting" ? new Set(waiting.map(r => r.c._id as string)) : new Set());
+    setFilter(f);
+    setConfirming(null);
+  };
+
+  const run = async (c: CamperDoc, action: () => Promise<unknown>) => {
+    setPending(p => new Set(p).add(c._id));
+    setError("");
+    setConfirming(null);
+    try {
+      return await action();
+    } catch (e: unknown) {
+      const denied = e instanceof Error && e.message.includes("Not authorized");
+      setError(denied
+        ? "You don't have permission to change morning check-in."
+        : `Couldn't save ${camperName(c)}. Please try again.`);
+    } finally {
+      setPending(p => { const n = new Set(p); n.delete(c._id); return n; });
+    }
+  };
+  const doCheckIn = async (c: CamperDoc, clearAbsent: boolean) => {
+    const res = await run(c, () => checkIn({ camperId: c._id, staffId: staff._id, clearAbsent })) as { status: string } | undefined;
+    // Another device may have marked them absent, or the roster may have changed.
+    if (res?.status === "markedAbsent") setConfirming({ id: c._id, kind: "absent" });
+    if (res?.status === "notOnRoster") setError(`${camperName(c)} is no longer on today's roster.`);
+  };
+
+  const chips: { id: CheckInFilter; label: string; count: number; show: boolean }[] = [
+    { id: "all",       label: "All",            count: rows.length,      show: true },
+    { id: "waiting",   label: "Not checked in", count: waiting.length,   show: true },
+    { id: "notAtBunk", label: "Not at bunk",    count: notAtBunk.length, show: isToday },
+    { id: "swim",      label: "Swim Camp",      count: swimmers.length,  show: swimmers.length > 0 || filter === "swim" },
+  ];
+  const pct = expected.length ? (checkedIn.length / expected.length) * 100 : 0;
+
+  return (
+    <>
+      <div className="space-y-4">
+        <div className="flex items-center gap-2">
+          <h2 className="text-2xl font-bold" style={{ color: "#023B64" }}>Morning Check-In</h2>
+          <input type="date" aria-label="Roster date" value={date}
+            onChange={e => {
+              const v = e.target.value;
+              setPickedDate(!v || v === currentDay ? null : v);
+              setConfirming(null);
+            }}
+            className="ml-auto text-xs border border-slate-200 rounded-lg px-2 py-1.5 bg-white focus:outline-none" />
+        </div>
+
+        {!isToday && (
+          <div className="bg-blue-50 border border-blue-200 rounded-2xl px-4 py-3 flex items-center gap-3">
+            <p className="text-sm text-blue-800 flex-1">Viewing {fmtLogDate(date)}, using the current roster. Check-in is only open for today.</p>
+            <button onClick={() => setPickedDate(null)} className="text-sm font-bold text-blue-800 underline flex-shrink-0">Today</button>
+          </div>
+        )}
+
+        {/* Progress */}
+        <div className="bg-white border border-slate-200 rounded-2xl px-4 py-4">
+          <p className="text-center">
+            <span className="text-4xl font-black text-green-700">{checkedIn.length}</span>
+            <span className="text-lg font-semibold text-slate-500"> of {expected.length} expected checked in</span>
+          </p>
+          <div className="h-2 bg-slate-100 rounded-full overflow-hidden mt-3">
+            <div className="h-full rounded-full transition-all duration-500" style={{ width: `${pct}%`, backgroundColor: "#5B8C9D" }} />
+          </div>
+          {absentCount > 0 && <p className="text-xs text-slate-500 text-center mt-2">{absentCount} marked absent, not counted</p>}
+        </div>
+
+        {isToday && notAtBunk.length > 0 && activeFilter !== "notAtBunk" && (
+          <button onClick={() => chooseFilter("notAtBunk")}
+            className="w-full bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3 flex items-center gap-2 text-left active:bg-amber-100">
+            <AlertCircle size={18} className="text-amber-600 flex-shrink-0" />
+            <span className="text-sm font-bold text-amber-900 flex-1">{notAtBunk.length} checked in but not yet at their bunk</span>
+            <ChevronRight size={16} className="text-amber-600 flex-shrink-0" />
+          </button>
+        )}
+
+        {staleBunkCount > 0 && (
+          <div className="bg-red-50 border border-red-200 rounded-2xl px-4 py-3 text-sm text-red-800">
+            <span className="font-bold">Bunk attendance from an earlier day is still showing for {staleBunkCount} camper{staleBunkCount !== 1 ? "s" : ""}.</span>{" "}
+            They count as not at their bunk here. To fix it, their bunk can tap In off and on again. Starting a new day also works, but clears this morning&apos;s check-ins.
+          </div>
+        )}
+
+        {/* Search + filters */}
+        <div className={stickySearch ? "sticky top-14 z-10 -mx-3 px-3 py-2 space-y-2" : "space-y-2"} style={{ backgroundColor: "#F6F1E9" }}>
+          <div className="relative">
+            <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <input value={search} onChange={e => setSearch(e.target.value)}
+              placeholder="Search first or last name…" autoComplete="off" autoCorrect="off"
+              className="w-full pl-10 pr-12 py-3 bg-white border border-slate-200 rounded-xl text-base focus:outline-none focus:border-[#5B8C9D]" />
+            {search && (
+              <button onClick={() => setSearch("")} aria-label="Clear search"
+                className="absolute right-0 top-0 h-full w-12 flex items-center justify-center text-slate-400 active:text-slate-600">
+                <X size={18} />
+              </button>
+            )}
+          </div>
+          <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {chips.filter(f => f.show).map(f => (
+              <button key={f.id} onClick={() => chooseFilter(f.id)}
+                className="px-3.5 py-2 rounded-xl text-sm font-semibold transition-colors flex-shrink-0"
+                style={activeFilter === f.id
+                  ? { backgroundColor: "#023B64", color: "#fff", border: "1px solid #023B64" }
+                  : { color: "#64748b", backgroundColor: "#fff", border: "1px solid #e2e8f0" }}>
+                {f.label} {f.count}
+              </button>
+            ))}
+          </div>
+          {error && <p role="alert" className="text-sm font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">{error}</p>}
+        </div>
+
+        {/* Roster */}
+        <div className="space-y-2">
+          {visible.map(r => {
+            const { c, record, isAbsent, atBunk, override } = r;
+            const name = r.last ? `${r.last}, ${r.first}` : r.first;
+            const saving = pending.has(c._id);
+            const asking = isToday && confirming?.id === c._id ? confirming.kind : null;
+            const arrivalMethod = override?.morningArrival ?? c.arrivalMethod;
+            const dismissal = override?.afternoonDismissal ?? c.dismissalMethod;
+            return (
+              <div key={c._id} className={`bg-white rounded-2xl border shadow-sm overflow-hidden ${record ? "border-green-200" : "border-slate-200"}`}>
+                <div className="flex items-center gap-2 pr-3">
+                  <button onClick={() => setSelected(c)} className="flex items-center gap-3 flex-1 min-w-0 pl-4 py-3 text-left active:bg-slate-50">
+                    <div className="w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0 font-bold text-lg text-white overflow-hidden"
+                      style={{ backgroundColor: avatarBg(c.name) }}>
+                      {c.photoUrl
+                        ? <img src={c.photoUrl} alt="" className="w-full h-full object-cover" />
+                        : (c.preferredName ?? c.name).charAt(0).toUpperCase()}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="font-semibold text-slate-900 text-lg leading-tight">{name}</p>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {c.bunk || "No bunk"}{arrivalMethod ? ` · ${arrivalMethod}` : ""}
+                      </p>
+                      <div className="flex items-center gap-1 flex-wrap mt-1 empty:hidden">
+                        {isAbsent && <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded-full">Marked absent</span>}
+                        {atBunk && <span className="text-[10px] font-bold text-green-700 bg-green-100 px-1.5 py-0.5 rounded-full">{c.leftEarly ? "Out of bunk" : "In bunk"}</span>}
+                        {r.notAtBunk && <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded-full">Not at bunk</span>}
+                        {c.hasAllergies && <span className="text-[10px] font-bold text-red-700 bg-red-100 px-1.5 py-0.5 rounded-full tracking-wide">ALLERGY</span>}
+                        {c.hasNotes && <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded-full flex items-center gap-0.5"><StickyNote size={9} />Notes</span>}
+                        {c.swimCamp && <SwimCampTag />}
+                        {dismissal && <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded-full tracking-wide">{dismissal}</span>}
+                        {c.track && <span className="text-[10px] font-bold text-teal-700 bg-teal-100 px-1.5 py-0.5 rounded-full tracking-wide flex items-center gap-0.5"><Route size={9} />{c.track}</span>}
+                        {override?.lateDropoffTime && <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded-full">Late: {fmtClock(override.lateDropoffTime)}</span>}
+                        {override?.note && <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded-full flex items-center gap-0.5"><StickyNote size={9} />{override.note}</span>}
+                      </div>
+                    </div>
+                  </button>
+                  {record ? (
+                    <button onClick={() => setConfirming({ id: c._id, kind: "undo" })} disabled={!isToday || saving}
+                      aria-label={`${camperName(c)} checked in at ${fmt(record.checkedInAt)}. Correct this check-in`}
+                      className="w-24 h-14 flex-shrink-0 rounded-xl bg-green-500 text-white flex flex-col items-center justify-center active:bg-green-600 transition-colors">
+                      {saving ? <span className="text-sm font-bold">Saving…</span> : <>
+                        <Check size={18} strokeWidth={3} />
+                        <span className="text-[11px] font-bold">{fmt(record.checkedInAt)}</span>
+                      </>}
+                    </button>
+                  ) : isToday ? (
+                    <button onClick={() => isAbsent ? setConfirming({ id: c._id, kind: "absent" }) : doCheckIn(c, false)} disabled={saving}
+                      aria-label={`Check in ${camperName(c)}`}
+                      className={`w-24 h-14 flex-shrink-0 rounded-xl text-sm font-bold active:opacity-80 disabled:opacity-60 transition-colors ${isAbsent ? "bg-slate-100 text-slate-600" : "text-white"}`}
+                      style={isAbsent ? undefined : { backgroundColor: "#023B64" }}>
+                      {saving ? "Saving…" : "Check In"}
+                    </button>
+                  ) : (
+                    <span className="w-24 text-center text-xs text-slate-500 flex-shrink-0">Not checked in</span>
+                  )}
+                </div>
+
+                {/* Inline confirm (native confirm() is suppressed in PWA webviews) */}
+                {asking && (
+                  <div className={`border-t px-4 py-3 ${asking === "undo" ? "bg-slate-50 border-slate-100" : "bg-amber-50 border-amber-200"}`}>
+                    <p className="text-sm text-slate-700 mb-2">
+                      {asking === "undo"
+                        ? `Checked in by ${record?.checkedInBy ?? "staff"}. Undo this check-in?${atBunk ? " Their bunk attendance won't change." : ""}`
+                        : "Marked absent today. If they're here, checking in removes the absent mark."}
+                    </p>
+                    <div className="flex gap-2">
+                      <button onClick={() => setConfirming(null)}
+                        className="flex-1 py-3 text-sm font-semibold text-slate-600 bg-white border border-slate-200 rounded-xl active:bg-slate-100">Cancel</button>
+                      <button onClick={() => asking === "undo" ? run(c, () => undo({ camperId: c._id, staffId: staff._id })) : doCheckIn(c, true)}
+                        className="flex-1 py-3 text-sm font-bold text-white rounded-xl active:opacity-80"
+                        style={{ backgroundColor: asking === "undo" ? "#DC2626" : "#023B64" }}>
+                        {asking === "undo" ? "Undo Check-In" : "Check In Anyway"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {visible.length === 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500 text-sm">
+              {rows.length === 0 ? "No campers on the roster."
+                : terms.length > 0 ? `No campers match "${search.trim()}"${activeFilter !== "all" ? " in this filter" : ""}.`
+                : activeFilter === "waiting" ? "Every expected camper is checked in."
+                : activeFilter === "notAtBunk" ? "Every checked-in camper is at their bunk."
+                : "No campers in this view."}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {selected && <CamperDetailSheet camper={selected} onClose={() => setSelected(null)} hideCode />}
+    </>
   );
 }
 
@@ -1778,7 +2153,7 @@ function MyTracksPanel({ staff }: { staff: StaffDoc }) {
   );
 }
 
-type BunkGroupKey = "none" | "status" | "dismissal" | "track" | "bunk";
+type BunkGroupKey = "none" | "status" | "dismissal" | "track" | "swim" | "bunk";
 
 const BUNK_GROUP_OPTIONS: { key: BunkGroupKey; label: string }[] = [
   { key: "none",      label: "All" },
@@ -1786,6 +2161,7 @@ const BUNK_GROUP_OPTIONS: { key: BunkGroupKey; label: string }[] = [
   { key: "status",    label: "In / Out" },
   { key: "dismissal", label: "Dismissal" },
   { key: "track",     label: "Track" },
+  { key: "swim",      label: "Swim Camp" },
 ];
 
 const STATUS_GROUP_ORDER = ["In", "Out", "Not Yet In", "Absent"];
@@ -1804,6 +2180,8 @@ function bunkGroupKey(item: BunkRosterItem, groupBy: BunkGroupKey): string {
       return item.effectiveDismissal ?? c.dismissalMethod ?? "Other";
     case "track":
       return c.track ?? "No Track";
+    case "swim":
+      return c.swimCamp ? "Swim Camp" : "Not in Swim Camp";
     case "bunk":
       return c.bunk || "No Bunk";
     default:
@@ -1818,7 +2196,7 @@ function groupBunkRoster(items: BunkRosterItem[], groupBy: BunkGroupKey): [strin
     const key = bunkGroupKey(item, groupBy);
     map.set(key, [...(map.get(key) ?? []), item]);
   }
-  const last = (k: string) => k === "Other" || k === "No Track";
+  const last = (k: string) => k === "Other" || k === "No Track" || k === "Not in Swim Camp";
   const order: string[] = groupBy === "status"
     ? STATUS_GROUP_ORDER
     : [...map.keys()].sort((a, b) => last(a) ? 1 : last(b) ? -1 : a.localeCompare(b));
@@ -1839,6 +2217,7 @@ function CounselorBunkView({ staff, bunks }: {
   const setNotArrived = useMutation(api.campers.unconfirmWithBunk);
   const setOut        = useMutation(api.campers.markLeftEarly);
   const setNotOut     = useMutation(api.campers.undoLeftEarly);
+  const morningCheckIns = useQuery(api.morningCheckIns.getForDate, { date: useToday() });
   const todayLunchRecords = useQuery(api.lunchRecords.getForDate, { date: today() });
   const markLunchPickedUp = useMutation(api.lunchRecords.markPickedUp);
   const [selected,  setSelected]  = useState<CamperDoc | null>(null);
@@ -1981,6 +2360,7 @@ function CounselorBunkView({ staff, bunks }: {
           {BUNK_GROUP_OPTIONS.filter(opt => {
             if (opt.key === "bunk") return false;  // per-bunk tabs replace bunk grouping
             if (opt.key === "track") return (roster ?? []).some(c => c.track);
+            if (opt.key === "swim") return (roster ?? []).some(c => c.swimCamp);
             return true;
           }).map(opt => (
             <button key={opt.key} onClick={() => setGroupBy(opt.key)}
@@ -2007,6 +2387,7 @@ function CounselorBunkView({ staff, bunks }: {
                 <BunkCamperRow key={c._id} camper={c} isAbsent={isAbsent} arrived={arrived} dismissed={dismissed}
                   override={overrideMap.get(c._id)}
                   lunchRecord={(todayLunchRecords ?? []).find(r => r.camperId === c._id)}
+                  checkedInAt={morningCheckIns?.find(r => r.camperId === c._id)?.checkedInAt}
                   canMarkLunch={isAdmin}
                   onOpenProfile={() => setSelected(c)}
                   onToggleAM={() => toggleAM(c)}
@@ -2038,12 +2419,13 @@ function CounselorBunkView({ staff, bunks }: {
 // One roster row: identity + transport/flags inline, plus In / Out tap targets.
 type BunkLunchRecord = { _id: string; lunchType: "regular" | "alternate"; pickedUp?: boolean };
 
-function BunkCamperRow({ camper, isAbsent, arrived, dismissed, override, lunchRecord, canMarkLunch = false, showBunk = false, onOpenProfile, onToggleAM, onToggleOut, onToggleLunch }: {
+function BunkCamperRow({ camper, isAbsent, arrived, dismissed, override, checkedInAt, lunchRecord, canMarkLunch = false, showBunk = false, onOpenProfile, onToggleAM, onToggleOut, onToggleLunch }: {
   camper: CamperDoc;
   isAbsent: boolean;
   arrived: boolean;
   dismissed: boolean;
   override?: { isAbsent?: boolean; lateDropoffTime?: string; earlyPickupTime?: string; morningArrival?: string; afternoonDismissal?: string; note?: string };
+  checkedInAt?: number;     // morning check-in time: arrived at camp, not necessarily at this bunk
   lunchRecord?: BunkLunchRecord;
   canMarkLunch?: boolean;   // only admins/office may mark lunch picked up; counselors see it read-only
   showBunk?: boolean;       // label each row with its bunk (for multi-bunk counselors)
@@ -2076,9 +2458,13 @@ function BunkCamperRow({ camper, isAbsent, arrived, dismissed, override, lunchRe
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="font-semibold text-slate-900 text-xl leading-tight">{name}</span>
+            {checkedInAt && !arrived && !isAbsent && (
+              <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded-full">At camp since {fmt(checkedInAt)}</span>
+            )}
             {camper.hasAllergies && (
               <span className="text-[10px] font-bold text-red-700 bg-red-100 px-1.5 py-0.5 rounded-full tracking-wide">ALLERGY</span>
             )}
+            {camper.swimCamp && <SwimCampTag />}
             {camper.dismissalMethod && (
               <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded-full tracking-wide">
                 {camper.dismissalMethod}
@@ -2426,6 +2812,7 @@ function RosterCheckCard({
             <span className="font-semibold text-slate-900 text-base leading-tight">{name}</span>
             {camper.hasAllergies && <AlertTriangle size={13} className="text-orange-500 flex-shrink-0" />}
             {camper.hasNotes     && <AlertCircle   size={13} className="text-blue-400  flex-shrink-0" />}
+            {camper.swimCamp && <SwimCampTag />}
           </div>
         </div>
         <ArrowRight size={16} className="text-slate-300 flex-shrink-0" />
@@ -2595,6 +2982,7 @@ function InOutCamperRow({
             {camper.hasAllergies && (
               <span className="text-[10px] font-bold text-red-700 bg-red-100 px-1.5 py-0.5 rounded-full tracking-wide">ALLERGY</span>
             )}
+            {camper.swimCamp && <SwimCampTag />}
             {camper.dismissalMethod && (
               <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded-full tracking-wide">
                 {camper.dismissalMethod}
@@ -3249,6 +3637,7 @@ function BusView({ staff }: { staff: StaffDoc }) {
               {c.busStop && <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded-full">{c.busStop}</span>}
               {c.walkPermission && <span className="text-[10px] font-bold text-green-700 bg-green-100 px-1.5 py-0.5 rounded-full">Walk</span>}
               {c.hasAllergies && <span className="text-[10px] font-bold text-red-700 bg-red-100 px-1.5 py-0.5 rounded-full">ALLERGY</span>}
+                          {c.swimCamp && <SwimCampTag />}
               {absent && <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded-full">Absent</span>}
               {stayLate && <span className="text-[10px] font-bold text-violet-700 bg-violet-100 px-1.5 py-0.5 rounded-full flex items-center gap-0.5"><StayLateIcon event={stayLate} size={9} />{stayLate} — no PM ride</span>}
             </div>
@@ -4447,6 +4836,7 @@ function RunnerView({ runnerName }: { runnerName: string }) {
                   {c.hasAllergies && (
                     <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700 mr-1">ALLERGY</span>
                   )}
+                  {c.swimCamp && <SwimCampTag />}
                   <p className="text-sm text-slate-500 mt-0.5">{c.bunk}</p>
                 </div>
                 <StatusBadge status={c.status} />
@@ -4553,12 +4943,14 @@ type CamperFormData = {
   camp: string; campDivision: string; grade: string;
   arrivalMethod: string; dismissalMethod: string; photoUrl: string;
   allergyDetails: string; camperNotes: string; lunchInfo: string;
+  swimCamp: boolean;
 };
 
 const CAMPER_FORM_BLANK: CamperFormData = {
   preferredName: "", lastName: "", bunk: "", code: "", camp: "", campDivision: "",
   grade: "", arrivalMethod: "", dismissalMethod: "", photoUrl: "",
   allergyDetails: "", camperNotes: "", lunchInfo: "",
+  swimCamp: false,
 };
 
 function camperFormFromDoc(c: CamperDoc): CamperFormData {
@@ -4576,6 +4968,7 @@ function camperFormFromDoc(c: CamperDoc): CamperFormData {
     allergyDetails: c.allergyDetails ?? "",
     camperNotes: c.camperNotes ?? "",
     lunchInfo: c.lunchInfo ?? "",
+    swimCamp: !!c.swimCamp,
   };
 }
 
@@ -4661,6 +5054,7 @@ function Admin() {
           allergyDetails: camperForm.allergyDetails.trim() || undefined,
           camperNotes: camperForm.camperNotes.trim() || undefined,
           lunchInfo: camperForm.lunchInfo.trim() || undefined,
+          swimCamp: camperForm.swimCamp,
         });
       } else {
         await adminCreateCamper({
@@ -4677,6 +5071,7 @@ function Admin() {
           allergyDetails: camperForm.allergyDetails.trim() || undefined,
           camperNotes: camperForm.camperNotes.trim() || undefined,
           lunchInfo: camperForm.lunchInfo.trim() || undefined,
+          swimCamp: camperForm.swimCamp || undefined,
           staffName: "Admin",
         });
       }
@@ -4705,7 +5100,7 @@ function Admin() {
             <Upload size={15} className="rotate-180" /> Export CSV
           </button>
           <button onClick={() => {
-            if (confirm("Start new day?\n\nThis clears all today's live attendance (arrivals, bunk check-ins, dismissal status).\n\nDaily overrides, future plans, and attendance history are NOT deleted.")) {
+            if (confirm("Start new day?\n\nThis clears all today's live attendance (morning check-ins, bunk attendance, dismissal status).\n\nDaily overrides, future plans, and attendance history are NOT deleted.")) {
               clearDailyState();
             }
           }}
@@ -4755,6 +5150,7 @@ function Admin() {
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-semibold text-slate-900 text-sm">{name}</span>
                         {c.hasAllergies && <span className="text-[10px] font-bold text-red-700 bg-red-100 px-1.5 py-0.5 rounded-full">ALLERGY</span>}
+                          {c.swimCamp && <SwimCampTag />}
                         {c.dismissalMethod && <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded-full">{c.dismissalMethod}</span>}
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5">{c.bunk} · #{c.code}</p>
@@ -4809,6 +5205,7 @@ function Admin() {
                           <span className="font-semibold text-slate-900 text-sm">{name}</span>
                           {inactive && <span className="text-[10px] font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded-full">Inactive</span>}
                           {c.hasAllergies && <span className="text-[10px] font-bold text-red-700 bg-red-100 px-1.5 py-0.5 rounded-full">ALLERGY</span>}
+                          {c.swimCamp && <SwimCampTag />}
                         </div>
                         <p className="text-xs text-slate-500 mt-0.5">{c.bunk} · #{c.code}{c.camp ? ` · ${c.camp}` : ""}</p>
                       </div>
@@ -4852,7 +5249,7 @@ function Admin() {
         )}
       </div>
 
-      {selected && <CamperDetailSheet camper={selected} onClose={() => setSelected(null)} staffName="Admin" isAdmin />}
+      {selected && <CamperDetailSheet camper={camperMap.get(selected._id) ?? selected} onClose={() => setSelected(null)} staffName="Admin" isAdmin />}
 
       {/* Add / Edit Camper modal */}
       {showCamperForm && (
@@ -4959,6 +5356,8 @@ function Admin() {
                 <textarea value={camperForm.camperNotes} onChange={e => setCamperForm({ ...camperForm, camperNotes: e.target.value })}
                   className={`${inp} h-20 resize-none`} placeholder="Notes visible to counselors" />
               </div>
+
+              <SwimCampToggle checked={camperForm.swimCamp} onChange={v => setCamperForm({ ...camperForm, swimCamp: v })} />
 
               <div>
                 <label className={lbl}>Photo URL</label>
@@ -7699,6 +8098,7 @@ const CAMPER_FIELDS: { key: string; label: string; required: boolean; boolean?: 
   { key: "photoUrl",        label: "Photo URL",         required: false },
   { key: "allergyNotes",    label: "Allergy Notes",     required: false },
   { key: "camperNotes",     label: "Camper Notes",      required: false },
+  { key: "swimCamp",        label: "Swim Camp",         required: false, boolean: true },
   { key: "busStop",         label: "Bus Stop",          required: false },
   { key: "walkPermission",  label: "Walk Permission",   required: false, boolean: true },
   { key: "afterCareProgram", label: "After Care Program", required: false },
@@ -7706,6 +8106,14 @@ const CAMPER_FIELDS: { key: string; label: string; required: boolean; boolean?: 
 
 const parseBool = (val: string) =>
   ["true", "1", "yes"].includes(val.toLowerCase().trim());
+
+// Swim Camp column → tagged / not tagged / null when the value isn't recognized.
+const parseSwimCamp = (val: string): boolean | null => {
+  const t = val.toLowerCase().trim();
+  if (["true", "1", "yes", "y", "x", "swim camp"].includes(t)) return true;
+  if (["", "false", "0", "no", "n"].includes(t)) return false;
+  return null;
+};
 
 const normalizeBusRoute = (val: string) => {
   const t = val.trim();
@@ -7731,7 +8139,7 @@ const EXPORT_COLUMNS = [
   "preferredName","lastName","photoUrl",
   "bunk","grade","code",
   "arrivalMethod","dismissalMethod",
-  "allergyDetails","camperNotes",
+  "allergyDetails","camperNotes","swimCamp",
   "bunkConfirmed","leftEarly",
   "status","runner",
   "exportDate","exportTime",
@@ -7855,6 +8263,9 @@ function CamperUpload() {
         const match = parsed.headers.find(h => {
           const norm = h.toLowerCase().replace(/[^a-z0-9]/g, "");
           const low = h.toLowerCase().trim();
+          // Exact match only, and never let this column be mistaken for "Camp".
+          if (field.key === "swimCamp") return norm === "swimcamp";
+          if (norm === "swimcamp") return false;
           if (field.key === "photoUrl") return PHOTO_ALIASES.includes(norm) || PHOTO_ALIASES.includes(low);
           if (field.key === "bunk") return GROUP_ALIASES.includes(norm) || GROUP_ALIASES.includes(low);
           if (field.key === "allergyNotes") return ALLERGY_ALIASES.includes(norm) || ALLERGY_ALIASES.includes(low);
@@ -7884,6 +8295,8 @@ function CamperUpload() {
       if (!preferredName) w.push(`Row ${rowNum}: missing preferred name`);
       if (!bunk) w.push(`Row ${rowNum}: missing group`);
       if (!code) w.push(`Row ${rowNum}: missing safety code`);
+      if (mapping.swimCamp && parseSwimCamp(row[mapping.swimCamp] ?? "") === null)
+        w.push(`Row ${rowNum}: Swim Camp value "${row[mapping.swimCamp].trim()}" not recognized. Use yes or no; will import without the tag`);
       if (code) {
         if (seenCodes.has(code)) w.push(`Row ${rowNum}: duplicate code "${code}" (also row ${seenCodes.get(code)})`);
         else seenCodes.set(code, rowNum);
@@ -7982,6 +8395,8 @@ function CamperUpload() {
           camper.hasNotes = true;
         }
 
+        if (mapping.swimCamp && parseSwimCamp(row[mapping.swimCamp] ?? "")) camper.swimCamp = true;
+
         // Bus fields
         const busStop = mapping.busStop && row[mapping.busStop]?.trim();
         if (busStop) camper.busStop = busStop;
@@ -8021,7 +8436,7 @@ function CamperUpload() {
 
         {/* Reset Attendance */}
         <button onClick={() => {
-            if (confirm("Reset all attendance?\n\nThis clears today's In/Out status, arrivals, and dismissal state for all campers.\n\nCamper records, staff, and daily overrides are NOT deleted.")) {
+            if (confirm("Reset all attendance?\n\nThis clears today's morning check-ins, In/Out status, arrivals, and dismissal state for all campers.\n\nCamper records, staff, and daily overrides are NOT deleted.")) {
               clearDailyState();
             }
           }} disabled={!allCampers?.length}
@@ -8091,7 +8506,7 @@ function CamperUpload() {
             <div>
               <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Optional columns</p>
               <div className="flex flex-wrap gap-1.5">
-                {["lastName","camp","grade","photoUrl","allergyNotes","camperNotes"].map(c => (
+                {["lastName","camp","grade","photoUrl","allergyNotes","camperNotes","swimCamp"].map(c => (
                   <span key={c} className="px-2 py-1 bg-blue-50 text-blue-700 rounded-lg text-xs font-mono">{c}</span>
                 ))}
               </div>
@@ -8105,20 +8520,21 @@ function CamperUpload() {
                 <p><span className="font-semibold">code:</span> <span className="text-slate-500">3-digit pickup code</span></p>
                 <p><span className="font-semibold">allergyNotes:</span> <span className="text-slate-500">Text description — allergy flag auto-shows if not blank</span></p>
                 <p><span className="font-semibold">camperNotes:</span> <span className="text-slate-500">Text — notes flag auto-shows if not blank</span></p>
+                <p><span className="font-semibold">swimCamp:</span> <span className="text-slate-500">yes or no — adds the Swim Camp tag</span></p>
               </div>
             </div>
 
             <div>
               <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Sample header row</p>
               <div className="bg-slate-900 text-green-300 rounded-xl p-3 text-[10px] font-mono overflow-x-auto whitespace-nowrap">
-                preferredName,lastName,group,camp,code,arrivalMethod,dismissalMethod,grade,photoUrl,allergyNotes,camperNotes
+                preferredName,lastName,group,camp,code,arrivalMethod,dismissalMethod,grade,photoUrl,allergyNotes,camperNotes,swimCamp
               </div>
             </div>
 
             <div>
               <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Sample data row</p>
               <div className="bg-slate-900 text-green-300 rounded-xl p-3 text-[10px] font-mono overflow-x-auto whitespace-nowrap">
-                Jake,Cohen,Group A,123,Carline,Bus 2,1st,,Peanut allergy,Needs help transitioning
+                Jake,Cohen,Group A,123,Carline,Bus 2,1st,,Peanut allergy,Needs help transitioning,yes
               </div>
             </div>
 

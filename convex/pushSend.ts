@@ -6,6 +6,7 @@ import { v } from "convex/values";
 import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import * as webpush from "web-push";
+import { NOTIFICATIONS_ENABLED } from "./featureFlags";
 
 export const send = internalAction({
   args: {
@@ -26,7 +27,7 @@ export const send = internalAction({
   },
   handler: async (ctx, { subs, payload }) => {
     // Kill switch — hard stop before any network call.
-    if (process.env.PUSH_ENABLED !== "true") return { skipped: true as const, reason: "disabled" };
+    if (!NOTIFICATIONS_ENABLED || process.env.PUSH_ENABLED !== "true") return { skipped: true as const, reason: "disabled" };
     if (subs.length === 0) return { skipped: true as const, reason: "no-subscribers" };
 
     const publicKey = process.env.VAPID_PUBLIC_KEY;
